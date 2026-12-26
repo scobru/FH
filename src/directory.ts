@@ -50,28 +50,33 @@ export function rows(s: DirState): Row[] {
 }
 
 /** Extract active rows from a legacy (pre-admin-only) directory state, newest first. */
-export function legacyRows(s: LegacyDirState | null | undefined): Row[] {
+export function legacyRows(s: LegacyDirState | null | undefined, allowedAuthors?: string[]): Row[] {
   if (!s?.entries) return [];
+  const allowed = allowedAuthors ? new Set(allowedAuthors.map((a) => a.toLowerCase())) : null;
   return Object.entries(s.entries).flatMap(([site, m]) => {
-    const all = Object.entries(m).filter(([, e]) => !e.deleted).sort(([pa, a], [pb, b]) => a.ts - b.ts || (pa < pb ? -1 : 1));
+    const all = Object.entries(m)
+      .filter(([pa, e]) => !e.deleted && (!allowed || allowed.has(pa.toLowerCase())))
+      .sort(([pa, a], [pb, b]) => a.ts - b.ts || (pa < pb ? -1 : 1));
     if (!all.length || s.blocked?.list?.includes(site)) return [];
     const [by, e] = all[0];
     return [{ site, name: e.name, desc: e.desc, by, ts: Math.max(...all.map(([, x]) => x.ts)) }];
   }).sort((a, b) => b.ts - a.ts);
 }
 
-/** Determine which active sites and blocklist keys from `legacy` still need to be migrated into `current`. */
+/** Determine which active admin-authored sites and blocklist keys from `legacy` still need to be migrated into `current`. */
 export function legacyMigrationPlan(
   current: DirState,
   legacy: LegacyDirState | null | undefined,
   isRoot: boolean,
+  rootAdmin: string,
 ): { entries: Row[]; blocked: string[] } {
-  if (!legacy) return { entries: [], blocked: [] };
+  if (!legacy || !rootAdmin) return { entries: [], blocked: [] };
+  const allowedAuthors = [rootAdmin, ...(current.admins?.list ?? [])];
   const isSiteKey = (s: string) => /^[A-Za-z0-9]{32,64}$/.test(s);
   const blocked = isRoot && current.blocked.list.length === 0
     ? (legacy.blocked?.list ?? []).filter(isSiteKey).slice(0, 10_000)
     : [];
-  const entries = legacyRows(legacy)
+  const entries = legacyRows(legacy, allowedAuthors)
     .filter((r) => isSiteKey(r.site) && !(r.site in current.entries) && !current.blocked.list.includes(r.site) && !blocked.includes(r.site) && !!cleanText(r.name, 60))
     .slice(0, 1000);
   return { entries, blocked };

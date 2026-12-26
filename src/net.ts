@@ -53,7 +53,7 @@ export async function loadLegacyDirectory(): Promise<LegacyDirState | null> {
 export async function migrateLegacyDirectory(me: Session, current: DirState, legacy?: LegacyDirState | null): Promise<number> {
   const src = legacy ?? (await loadLegacyDirectory());
   const isRoot = me.persona.toLowerCase() === DIRECTORY_ADMIN.toLowerCase();
-  const { entries: planEntries, blocked: planBlocked } = legacyMigrationPlan(current, src, isRoot);
+  const { entries: planEntries, blocked: planBlocked } = legacyMigrationPlan(current, src, isRoot, DIRECTORY_ADMIN);
   if (!planEntries.length && !planBlocked.length) return 0;
 
   const baseTs = Date.now();

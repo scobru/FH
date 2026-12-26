@@ -22,7 +22,6 @@ let sites: Site[] = [];
 let editing: string | null = null; // key of the site in the form, null = adding
 let editingApp: { site: string; name: string; desc: string } | null = null; // app in directory form, null = adding
 let lastDirState: DirState | null = null;
-let autoMigrated = false;
 let where = "";
 let me: Session | null | undefined; // undefined = still checking
 let key: string | null = null; // secret of an identity made here, for backup
@@ -676,14 +675,6 @@ async function drawApps() {
     let dirState = await loadDirectory();
     if (location.hash !== "#/apps") return; // the user moved on while it loaded
     let canAdmin = !!(me && isDirAdmin(me.persona, DIRECTORY_ADMIN, dirState));
-    if (canAdmin && !autoMigrated && Object.keys(dirState.entries).length === 0) {
-      autoMigrated = true;
-      $("#list").textContent = "Checking previous directory for sites to migrate…";
-      const migrated = await migrateLegacyDirectory(me!, dirState).catch(() => 0);
-      if (migrated > 0) dirState = await loadDirectory();
-      if (location.hash !== "#/apps") return;
-      canAdmin = !!(me && isDirAdmin(me.persona, DIRECTORY_ADMIN, dirState));
-    }
     lastDirState = dirState;
     dirDescs = dirDescriptions(dirState);
     try { localStorage.setItem("fh-dir-cache", JSON.stringify(dirDescs)); } catch { /* sandbox */ }
@@ -850,7 +841,7 @@ async function drawAdmin() {
     if (me && isDirAdmin(me.persona, DIRECTORY_ADMIN, d)) {
       loadLegacyDirectory().then((legacy) => {
         if (location.hash !== "#/admin") return;
-        const plan = legacyMigrationPlan(d, legacy, isAdmin);
+        const plan = legacyMigrationPlan(d, legacy, isAdmin, DIRECTORY_ADMIN);
         const mbox = app.querySelector<HTMLElement>("#migrate-box");
         if (!mbox || (!plan.entries.length && !plan.blocked.length)) return;
         mbox.innerHTML = `

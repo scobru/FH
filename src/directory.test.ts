@@ -90,23 +90,48 @@ test("legacyRows and legacyMigrationPlan filter deleted, blocked, and already-mi
   const k2 = "CDC7PTxNxfaNnJ3RJs8UrNHTScpT2NTujhvUiwirVejE";
   const k3 = "GzHy3jnEtj26EoGqMsBpoawcY378hK9kp91rTcNYiAac";
   const kBlocked = "5jQAw8QEzaWvC1ZZKnjQwgv7dtCZ9X8vHjTheCRBBygN";
+  const root = "464b576da4cc5bcf31febd41a863ac251d04024c19f1786b24ca6620a0cce53b";
+  const delegated = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const attacker = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
   const legacy: LegacyDirState = {
     entries: {
-      [k1]: { p1: { name: "First", desc: "one", ts: 10, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" } } },
-      [k2]: { p1: { name: "Second", desc: "two", ts: 20, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" } } },
-      [k3]: { p1: { name: "Deleted", desc: "", ts: 30, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" }, deleted: true } },
-      [kBlocked]: { p1: { name: "Spam", desc: "", ts: 40, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" } } },
+      [k1]: { [root]: { name: "First", desc: "one", ts: 10, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" } } },
+      [k2]: {
+        [attacker]: { name: "EvilOverride", desc: "pwn", ts: 1, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" } },
+        [delegated]: { name: "Second", desc: "two", ts: 20, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" } },
+      },
+      [k3]: { [root]: { name: "Deleted", desc: "", ts: 30, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" }, deleted: true } },
+      [kBlocked]: { [root]: { name: "Spam", desc: "", ts: 40, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" } } },
     },
     blocked: { ts: 1, list: [kBlocked], sig: "" },
   };
-  assert.deepEqual(legacyRows(legacy).map((r) => r.site), [k2, k1]);
+  assert.deepEqual(legacyRows(legacy, [root, delegated]).map((r) => [r.site, r.name]), [[k2, "Second"], [k1, "First"]]);
 
-  const currentEmpty: DirState = { entries: {}, blocked: { ts: 0, list: [], sig: "" } };
-  const rootPlan = legacyMigrationPlan(currentEmpty, legacy, true);
-  assert.deepEqual(rootPlan.entries.map((r) => r.site), [k2, k1]);
+  const currentEmpty: DirState = {
+    entries: {},
+    blocked: { ts: 0, list: [], sig: "" },
+    admins: { ts: 1, list: [delegated], sig: "" },
+  };
+  const rootPlan = legacyMigrationPlan(currentEmpty, legacy, true, root);
+  assert.deepEqual(rootPlan.entries.map((r) => [r.site, r.name]), [[k2, "Second"], [k1, "First"]]);
   assert.deepEqual(rootPlan.blocked, [kBlocked]);
 
-  const delegatedPlan = legacyMigrationPlan({ entries: { [k2]: e("Second", 99) }, blocked: { ts: 0, list: [], sig: "" } }, legacy, false);
+  const delegatedPlan = legacyMigrationPlan(
+    { entries: { [k2]: e("Second", 99) }, blocked: { ts: 0, list: [], sig: "" }, admins: { ts: 1, list: [delegated], sig: "" } },
+    legacy,
+    false,
+    root,
+  );
   assert.deepEqual(delegatedPlan.entries.map((r) => r.site), [k1]);
   assert.deepEqual(delegatedPlan.blocked, []);
+
+  // Non-admin-authored legacy entries are never migrated, even if they have lower ts
+  const attackerOnlyLegacy: LegacyDirState = {
+    entries: {
+      [k1]: { [attacker]: { name: "AttackerApp", desc: "phish", ts: 1, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" } } },
+    },
+    blocked: { ts: 0, list: [], sig: "" },
+  };
+  const attackerPlan = legacyMigrationPlan(currentEmpty, attackerOnlyLegacy, true, root);
+  assert.deepEqual(attackerPlan.entries, []);
 });
