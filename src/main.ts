@@ -844,14 +844,30 @@ async function drawAdmin() {
         const plan = legacyMigrationPlan(d, legacy, isAdmin, DIRECTORY_ADMIN);
         const mbox = app.querySelector<HTMLElement>("#migrate-box");
         if (!mbox || (!plan.entries.length && !plan.blocked.length)) return;
+        const previewEntries = plan.entries.length
+          ? `<ul class="apps" style="max-height:240px; overflow:auto; margin:8px 0;">${plan.entries.map((r) => `
+              <li style="--h:${hue(r.site)}">
+                <b>${esc(r.name)}</b>
+                ${r.desc ? `<span class="muted">${esc(r.desc)}</span>` : ""}
+                <small class="muted"><code>${esc(r.site)}</code> · by ${esc(personaName(r.by))}</small>
+              </li>`).join("")}</ul>`
+          : "";
+        const previewBlocked = plan.blocked.length
+          ? `<details style="margin:8px 0;"><summary class="muted" style="cursor:pointer;">${plan.blocked.length} blocklist key(s)</summary><ul style="margin:6px 0 0; padding-left:18px; max-height:160px; overflow:auto;">${plan.blocked.map((k) => `<li><code>${esc(k)}</code></li>`).join("")}</ul></details>`
+          : "";
         mbox.innerHTML = `
           <h2>Legacy migration</h2>
           <div class="sync">
             <p class="muted">Found ${plan.entries.length} site(s)${plan.blocked.length ? ` and ${plan.blocked.length} blocklist key(s)` : ""} in the previous directory that are not in the new directory yet.</p>
+            ${previewEntries}
+            ${previewBlocked}
+            <p class="muted"><small>Clicking <b>Migrate now</b> will sign and publish these entries with your active admin persona.</small></p>
             <div class="row"><button id="run-migrate" type="button">Migrate now</button> <span id="mig-msg"></span></div>
           </div>`;
-        app.querySelector<HTMLButtonElement>("#run-migrate")!.onclick = async () => {
+        const runBtn = app.querySelector<HTMLButtonElement>("#run-migrate")!;
+        runBtn.onclick = async () => {
           const mmsg = app.querySelector<HTMLElement>("#mig-msg")!;
+          runBtn.disabled = true;
           mmsg.textContent = "Migrating…";
           try {
             const count = await migrateLegacyDirectory(me, d, legacy);
@@ -859,6 +875,7 @@ async function drawAdmin() {
             await drawAdmin();
           } catch (err) {
             mmsg.textContent = `Error: ${errText(err)}`;
+            runBtn.disabled = false;
           }
         };
       }).catch(() => {});

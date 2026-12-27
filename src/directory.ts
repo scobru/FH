@@ -56,10 +56,10 @@ export function legacyRows(s: LegacyDirState | null | undefined, allowedAuthors?
   return Object.entries(s.entries).flatMap(([site, m]) => {
     const all = Object.entries(m)
       .filter(([pa, e]) => !e.deleted && (!allowed || allowed.has(pa.toLowerCase())))
-      .sort(([pa, a], [pb, b]) => a.ts - b.ts || (pa < pb ? -1 : 1));
+      .sort(([pa, a], [pb, b]) => b.ts - a.ts || (pa < pb ? -1 : 1));
     if (!all.length || s.blocked?.list?.includes(site)) return [];
     const [by, e] = all[0];
-    return [{ site, name: e.name, desc: e.desc, by, ts: Math.max(...all.map(([, x]) => x.ts)) }];
+    return [{ site, name: e.name, desc: e.desc, by, ts: e.ts }];
   }).sort((a, b) => b.ts - a.ts);
 }
 

@@ -134,4 +134,21 @@ test("legacyRows and legacyMigrationPlan filter deleted, blocked, and already-mi
   };
   const attackerPlan = legacyMigrationPlan(currentEmpty, attackerOnlyLegacy, true, root);
   assert.deepEqual(attackerPlan.entries, []);
+
+  // Among multiple allowed admins, the newest admin row wins while attacker rows at lower or higher ts are ignored
+  const multiAdminLegacy: LegacyDirState = {
+    entries: {
+      [k1]: {
+        [attacker]: { name: "EvilLow", desc: "phish", ts: 1, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" } },
+        [root]: { name: "OldRoot", desc: "old", ts: 10, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" } },
+        [delegated]: { name: "NewDelegated", desc: "new", ts: 25, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" } },
+        ["c".repeat(64)]: { name: "EvilHigh", desc: "phish", ts: 999999, nonce: 0, sig: "", cert: { base: "", challenge: "", ts: 0, sig: "" } },
+      },
+    },
+    blocked: { ts: 0, list: [], sig: "" },
+  };
+  const multiRows = legacyRows(multiAdminLegacy, [root, delegated]);
+  assert.deepEqual(multiRows.map((r) => [r.site, r.name, r.by, r.ts]), [[k1, "NewDelegated", delegated, 25]]);
+  const multiPlan = legacyMigrationPlan(currentEmpty, multiAdminLegacy, true, root);
+  assert.deepEqual(multiPlan.entries.map((r) => [r.site, r.name, r.by, r.ts]), [[k1, "NewDelegated", delegated, 25]]);
 });
