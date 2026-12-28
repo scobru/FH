@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test src/sites.test.ts src/whoiam.test.ts src/names.test.ts src/directory.test.ts",
+    "test": "node --test src/sites.test.ts src/whoiam.test.ts src/names.test.ts src/descs.test.ts",
     "publish": "npm run freenet:publish",
     "update": "npm run freenet:update",
     "publish:freenet": "powershell -ExecutionPolicy Bypass -File scripts/publish.ps1",

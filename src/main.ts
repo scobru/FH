@@ -3,13 +3,11 @@ import { nodeBase, onStateChange, persistence, stateHash, storeGet, storePut } f
 import { dropSite, hue, moveSite, parseFollows, parseLink, parseSites, shareId, type Site } from "./sites";
 import {
   createLocalIdentity, currentSession, finishSignIn, fromBase58, linkBase, localIdentityKey, officialViso,
-  parsePersonaHex, personaName, pull, push, signOut, startSignIn, type Session,
+  personaName, pull, push, signOut, startSignIn, type Session,
 } from "./sync";
 import { parseName } from "./names";
-import {
-  blockSites, DIRECTORY_ADMIN, listSite, loadDirectory, loadLegacyDirectory, migrateLegacyDirectory, removeSite, resolveName, setAdmins, updateSite,
-} from "./net";
-import { dirDescriptions, isDirAdmin, legacyMigrationPlan, resolveDesc, rows, type DirDescs, type DirState } from "./directory";
+import { resolveName } from "./net";
+import { resolveDesc, type DirDescs } from "./descs";
 import { startMusic, stopMusic } from "./music";
 
 const app = document.getElementById("home")!;
@@ -20,8 +18,6 @@ const errText = (e: unknown) => String((e as Error).message ?? e);
 
 let sites: Site[] = [];
 let editing: string | null = null; // key of the site in the form, null = adding
-let editingApp: { site: string; name: string; desc: string } | null = null; // app in directory form, null = adding
-let lastDirState: DirState | null = null;
 let where = "";
 let me: Session | null | undefined; // undefined = still checking
 let key: string | null = null; // secret of an identity made here, for backup
@@ -263,6 +259,13 @@ function icons() {
 const footer = () => `<footer><span class="muted">${where}</span> &middot;
   <a href="https://github.com/scobru/FH" target="_blank" rel="noopener noreferrer">github.com/scobru/FH</a> &middot; MIT</footer>`;
 
+// Discovery is left to the Freenet apps made for it. Keys from https://github.com/scobru/radica-apps (apps.json).
+const DISCOVER = [
+  { name: "Atlas", key: "771DvtPMwt2PumPyrFvsz7fpvU1gogcmb5qtS1yYEEH9", desc: "Search engine for sites and apps on Freenet, with recommendations" },
+  { name: "Clover Search", key: "933fpshxJ83kA3CAPRqLqqPJge1bbdbZtqLwDAfZsEvN", desc: "Full-text search engine for Freenet sites" },
+];
+const discoverLinks = DISCOVER.map((s) => `<a href="${urlOf({ key: s.key, hash: "" })}" target="_blank" rel="noopener noreferrer" title="${s.desc}">${s.name}</a>`).join(" &middot; ");
+
 // ---------------- home ----------------
 function drawHome() {
   const e = editing ? sites.find((s) => s.key === editing) : undefined;
@@ -317,7 +320,7 @@ function drawHome() {
           <button id="toggle-view" class="view-toggle" type="button" title="Switch to Minimal view">&#9776; Minimal</button>
         </div>
         <h1>Your Freenet, in one place.</h1>
-        <p class="lede">Pin the sites you use and open them from one place. <a href="#/apps">Find apps &rarr;</a></p>
+        <p class="lede">Pin the sites you use and open them from one place. Looking for new ones? ${discoverLinks}</p>
       </header>
       ${sites.length ? `<input id="q" class="search" type="search" placeholder="Search your sites (Ctrl+K), Enter opens the first" aria-label="Search your sites" autocomplete="off" />` : ""}
       ${groups.map((g) => `
@@ -344,7 +347,7 @@ function drawHome() {
             ${groups.map((g) => `<a href="#cat-${slug(g)}" data-group="${esc(g)}">${esc(g || "General")}</a>`).join("")}
           </nav>
           <div class="muted" style="margin-top:auto; font-size:.85rem; padding-top:16px;">
-            <a href="#/apps">Apps directory &rarr;</a>
+            Find sites: ${discoverLinks}
           </div>
         </aside>
         <main class="lh-main">
@@ -563,360 +566,14 @@ async function drawShared(id: string) {
   }
 }
 
-// ---------------- app directory: #/apps ----------------
-function radicaLinkHtml(dirState: DirState | null): string {
-  const fromDir = dirState ? rows(dirState).find((r) => r.name.trim().toLowerCase() === "radica")?.site : undefined;
-  const fromSites = sites.find((s) => s.name.trim().toLowerCase() === "radica")?.key;
-  const key = fromDir ?? fromSites;
-  return key
-    ? `<a href="${esc(urlOf({ key, hash: "" }))}" target="_blank" rel="noopener noreferrer"><b>Radica</b></a>`
-    : `<b>Radica</b>`;
-}
-
-function renderDirActions(dirState: DirState | null) {
-  const box = app.querySelector<HTMLElement>("#dir-actions");
-  if (!box) return;
-  const canAdmin = !!(me && isDirAdmin(me.persona, DIRECTORY_ADMIN, dirState));
-  const isRoot = !!(me && me.persona.toLowerCase() === DIRECTORY_ADMIN.toLowerCase());
-
-  if (!canAdmin) {
-    box.innerHTML = `
-      <h2>Propose a site</h2>
-      <div class="sync">
-        <p>Directory listings are curated by admins.</p>
-        <p class="muted">To propose a site, post its link and a short description in <code>r/FH</code> on ${radicaLinkHtml(dirState)}. Posted links will be reviewed by the admins.</p>
-      </div>`;
-    return;
-  }
-
-  box.innerHTML = `
-    <h2>${editingApp ? `Edit “${esc(editingApp.name)}”` : "List a site"}</h2>
-    <form id="list-form" class="sync">
-      <p class="muted">${editingApp
-        ? "Update this app’s name, description, or link. If you change the link, the new site is registered and the old one is removed from the directory."
-        : `Admin mode · Proposals are collected in <code>r/FH</code> on ${radicaLinkHtml(dirState)}.${isRoot ? ` <a href="#/admin">Manage admins &amp; blocklist</a>` : ""}`}</p>
-      <div class="row wrap"><input name="link" required placeholder="Link, key or FreeNames name" aria-label="Link, contract key or FreeNames name" value="${editingApp ? esc(urlOf({ key: editingApp.site, hash: "" })) : ""}" /><input name="name" required maxlength="60" placeholder="Name" aria-label="Name" value="${editingApp ? esc(editingApp.name) : ""}" /></div>
-      <div class="row wrap"><input name="desc" maxlength="200" placeholder="What it is, in a line" aria-label="Description" value="${editingApp ? esc(editingApp.desc) : ""}" /><button type="submit">${editingApp ? "Save changes" : "List it"}</button>
-        ${editingApp ? `<button type="button" id="cancel-edit" class="ghost">Cancel</button><button type="button" id="delete-app" class="ghost danger">Delete listing</button>` : ""}</div>
-      <p class="err" id="lmsg" role="alert"></p>
-    </form>`;
-
-  const form = $<HTMLFormElement>("#list-form");
-  form.onsubmit = async (ev) => {
-    ev.preventDefault();
-    const f = new FormData(form), raw = String(f.get("link")).trim(), msg = $("#lmsg");
-    try {
-      let site = parseLink(raw)?.key;
-      if (!site && parseName(raw)) {
-        msg.textContent = "Looking up FreeNames name…";
-        site = (await resolveName(raw).catch(() => null)) ?? undefined;
-      }
-      if (!site) throw new Error("Not a Freenet site link, key or known FreeNames name.");
-      const name = String(f.get("name")).trim();
-      const desc = String(f.get("desc")).trim();
-      if (!name) throw new Error("A name is needed.");
-
-      if (editingApp) {
-        msg.textContent = "Working (updating directory)…";
-        if (editingApp.site === site) {
-          await listSite(me!, site, name, desc);
-        } else {
-          await updateSite(me!, editingApp.site, site, name, desc);
-        }
-        if (sites.some((s) => s.key === editingApp!.site)) {
-          sites = sites.map((s) => (s.key === editingApp!.site ? { ...s, key: site!, name } : s));
-          await save();
-        }
-        editingApp = null;
-        msg.textContent = "Updated.";
-      } else {
-        msg.textContent = "Working (updating directory)…";
-        await listSite(me!, site, name, desc);
-        msg.textContent = "Listed. It shows up here once the directory updates.";
-      }
-      form.reset();
-      await drawApps();
-    } catch (e) { msg.textContent = errText(e); }
-  };
-
-  const cancel = box.querySelector<HTMLButtonElement>("#cancel-edit");
-  if (cancel) cancel.onclick = () => { editingApp = null; drawApps(); };
-
-  const delBtn = box.querySelector<HTMLButtonElement>("#delete-app");
-  if (delBtn && editingApp) {
-    const toDel = editingApp.site, toDelName = editingApp.name;
-    delBtn.onclick = async () => {
-      if (!confirm(`Remove “${toDelName}” from the public directory?`)) return;
-      const msg = $("#lmsg");
-      try {
-        if (msg) msg.textContent = "Removing from directory…";
-        await removeSite(me!, toDel);
-        editingApp = null;
-        await drawApps();
-      } catch (e) {
-        if (msg) msg.textContent = errText(e);
-      }
-    };
-  }
-}
-
-async function drawApps() {
-  app.innerHTML = `
-    <p><a href="#/">&larr; Your sites</a></p>
-    <header><p class="kicker">Directory</p><h1>Freenet apps</h1>
-      <p class="lede">Curated Freenet sites. Add the ones you want to your list. <span class="muted">The first visit on a node can take up to 30 s.</span></p></header>
-    <input id="q" class="search" type="search" placeholder="Search the directory (Ctrl+K)" aria-label="Search the directory" autocomplete="off" />
-    <div id="list" class="muted">Loading…</div>
-    <div id="dir-actions"></div>
-    ${footer()}`;
-  renderDirActions(lastDirState);
-
-  try {
-    let dirState = await loadDirectory();
-    if (location.hash !== "#/apps") return; // the user moved on while it loaded
-    let canAdmin = !!(me && isDirAdmin(me.persona, DIRECTORY_ADMIN, dirState));
-    lastDirState = dirState;
-    dirDescs = dirDescriptions(dirState);
-    try { localStorage.setItem("fh-dir-cache", JSON.stringify(dirDescs)); } catch { /* sandbox */ }
-    storePut("dir-cache", JSON.stringify(dirDescs)).catch(() => {});
-    const list = rows(dirState);
-    const has = (k: string) => sites.some((s) => s.key === k);
-    $("#list").className = "";
-    $("#list").innerHTML = list.length ? `<ul class="apps">${list.map((r) => {
-      const onList = has(r.site);
-      const oldTile = !onList ? sites.find((s) => s.name.toLowerCase() === r.name.toLowerCase()) : null;
-      return `
-        <li data-find="${esc(`${r.name} ${r.desc} ${r.site}`.toLowerCase())}" style="--h:${hue(r.site)}">
-          <a href="${esc(urlOf({ key: r.site, hash: "" }))}" target="_blank" rel="noopener noreferrer"><b>${esc(r.name)}</b></a>
-          <span class="muted">${esc(r.desc)}</span>
-          <small class="muted">by ${esc(personaName(r.by).slice(0, 8))}…</small>
-          <div class="app-acts">
-            ${onList ? `<button disabled type="button">On your list</button>`
-              : oldTile ? `<button data-update-tile="${r.site}" data-old="${oldTile.key}" data-name="${esc(r.name)}" type="button" class="cta" title="Update URL on your home page">Update on list</button>`
-              : `<button data-add="${r.site}" data-name="${esc(r.name)}" data-desc="${esc(r.desc)}" type="button">+ Add</button>`}
-            ${canAdmin ? `
-              <button data-edit-app="${r.site}" data-name="${esc(r.name)}" data-desc="${esc(r.desc)}" type="button" class="ghost" title="Edit this listing">Edit</button>
-              <button data-del-app="${r.site}" data-name="${esc(r.name)}" type="button" class="ghost danger" title="Remove from directory">&times;</button>
-            ` : ""}
-          </div>
-        </li>`;
-    }).join("")}</ul>` : `<p class="muted">No apps listed yet.</p>`;
-
-    renderDirActions(dirState);
-
-    app.querySelectorAll<HTMLButtonElement>("[data-add]").forEach((b) => (b.onclick = async () => {
-      await addSites([{ name: b.dataset.name!, key: b.dataset.add!, hash: "", group: "", desc: b.dataset.desc ?? "" }]);
-      b.disabled = true; b.textContent = "On your list";
-    }));
-
-    app.querySelectorAll<HTMLButtonElement>("[data-update-tile]").forEach((b) => (b.onclick = async () => {
-      const newKey = b.dataset.updateTile!, oldKey = b.dataset.old!, name = b.dataset.name!;
-      sites = sites.map((s) => (s.key === oldKey ? { ...s, key: newKey, name } : s));
-      await save();
-      b.disabled = true;
-      b.textContent = "On your list";
-    }));
-
-    app.querySelectorAll<HTMLButtonElement>("[data-edit-app]").forEach((b) => (b.onclick = () => {
-      editingApp = { site: b.dataset.editApp!, name: b.dataset.name!, desc: b.dataset.desc! };
-      drawApps();
-      $<HTMLElement>("#list-form")?.scrollIntoView({ behavior: "smooth" });
-      $<HTMLInputElement>("input[name=name]")?.focus();
-    }));
-
-    app.querySelectorAll<HTMLButtonElement>("[data-del-app]").forEach((b) => (b.onclick = async () => {
-      const site = b.dataset.delApp!, name = b.dataset.name!;
-      if (!confirm(`Remove “${name}” from the public directory?`)) return;
-      try {
-        const msg = $("#lmsg");
-        if (msg) msg.textContent = "Removing from directory…";
-        await removeSite(me!, site);
-        if (editingApp?.site === site) editingApp = null;
-        await drawApps();
-      } catch (e) {
-        alert(`Could not remove: ${errText(e)}`);
-      }
-    }));
-
-    const q = $<HTMLInputElement>("#q");
-    const filter = () => {
-      const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
-      app.querySelectorAll<HTMLElement>(".apps li").forEach((li) => (li.hidden = !words.every((w) => li.dataset.find!.includes(w))));
-    };
-    q.oninput = filter;
-    q.onkeydown = (ev) => {
-      if (ev.key === "Enter") app.querySelector<HTMLAnchorElement>(".apps li:not([hidden]) a")?.click();
-      if (ev.key === "Escape") { q.value = ""; filter(); }
-    };
-    if (q.value) filter();
-  } catch (e) { $("#list").textContent = `Could not load the directory: ${errText(e)}`; }
-}
-
-// ---------------- directory admin: #/admin (not linked anywhere) ----------------
-async function drawAdmin() {
-  const me = await currentSession();
-  const isAdmin = !!(me && me.persona.toLowerCase() === DIRECTORY_ADMIN.toLowerCase());
-
-  app.innerHTML = `
-    <p><a href="#/apps">&larr; Directory</a></p>
-    <h1>Directory admin</h1>
-    <div id="admin-role"></div>
-    ${isAdmin
-      ? `<p class="muted">Signed in with root admin Viso persona <code>${esc(personaName(me.persona))}</code>.</p>
-         <h2>Delegated admins</h2>
-         <p class="muted">Viso personas (Base58 or 64-char hex), one per line. Delegated admins can add, edit, and remove directory sites on <a href="#/apps">#/apps</a>.</p>
-         <div class="sync">
-           <textarea id="admins-list" rows="4" aria-label="Delegated admin personas"></textarea>
-           <div class="row"><button id="save-admins" type="button">Publish admins</button> <span id="amsg"></span></div>
-         </div>
-         <h2>Blocklist</h2>
-         <p class="muted">Site keys to hide, one per line. This replaces the whole blocklist.</p>
-         <div class="sync">
-           <textarea id="bl" rows="6" aria-label="Hidden site keys"></textarea>
-           <div class="row"><button id="go" type="button">Publish blocklist</button> <span id="msg"></span></div>
-         </div>`
-      : `<p class="err">You are not signed in as the root directory administrator.</p>
-         <p class="muted">Root admin Viso persona: <code>${esc(personaName(DIRECTORY_ADMIN))}</code>.</p>
-         ${me
-           ? `<p class="muted">Currently signed in as: <code>${esc(personaName(me.persona))}</code></p>`
-           : `<p class="muted"><a href="#/">Sign in with Viso</a> on your home page first.</p>`}
-         <details>
-           <summary>Or use root admin secret (hex)</summary>
-           <div class="sync">
-             <input id="sk" type="password" autocomplete="off" placeholder="Root admin secret" aria-label="Root admin secret" />
-             <textarea id="admins-list" rows="4" placeholder="Delegated admin personas (one per line)" aria-label="Delegated admin personas"></textarea>
-             <div class="row"><button id="save-admins" type="button">Publish admins</button> <span id="amsg"></span></div>
-             <textarea id="bl" rows="6" placeholder="Hidden site keys (one per line)" aria-label="Hidden site keys"></textarea>
-             <div class="row"><button id="go" type="button">Publish blocklist</button> <span id="msg"></span></div>
-           </div>
-         </details>`
-    }
-    <div id="migrate-box"></div>
-    <h2>Listed sites</h2><div id="listed" class="muted">Loading…</div>`;
-  const adminsEl = $<HTMLTextAreaElement>("#admins-list");
-  const saveAdmins = $<HTMLButtonElement>("#save-admins");
-  const bl = $<HTMLTextAreaElement>("#bl");
-  const go = $<HTMLButtonElement>("#go");
-  const getAuth = () => {
-    const auth = isAdmin ? me! : $<HTMLInputElement>("#sk")?.value.trim();
-    if (!auth) throw new Error("Not authorized or missing secret.");
-    return auth;
-  };
-  if (saveAdmins) saveAdmins.onclick = async () => {
-    $("#amsg").textContent = "Sending…";
-    try {
-      const auth = getAuth();
-      const seen = new Set<string>();
-      const list: string[] = [];
-      for (const rawLine of (adminsEl?.value ?? "").split("\n")) {
-        const line = rawLine.trim();
-        if (!line) continue;
-        const hex = parsePersonaHex(line);
-        if (!hex) throw new Error(`Invalid persona: ${line}`);
-        if (hex === DIRECTORY_ADMIN.toLowerCase() || seen.has(hex)) continue;
-        seen.add(hex);
-        list.push(hex);
-      }
-      await setAdmins(auth, list);
-      $("#amsg").textContent = `Done: ${list.length} delegated admin(s).`;
-    } catch (e) { $("#amsg").textContent = `Error: ${errText(e)}`; }
-  };
-  if (go) go.onclick = async () => {
-    const list = bl ? bl.value.split("\n").map((l) => l.trim()).filter(Boolean) : [];
-    $("#msg").textContent = "Sending…";
-    try {
-      await blockSites(getAuth(), list);
-      $("#msg").textContent = `Done: ${list.length} hidden.`;
-    } catch (e) { $("#msg").textContent = `Error: ${errText(e)}`; }
-  };
-  try {
-    const d = await loadDirectory();
-    lastDirState = d;
-    dirDescs = dirDescriptions(d);
-    try { localStorage.setItem("fh-dir-cache", JSON.stringify(dirDescs)); } catch { /* sandbox */ }
-    storePut("dir-cache", JSON.stringify(dirDescs)).catch(() => {});
-    if (!isAdmin && me && isDirAdmin(me.persona, DIRECTORY_ADMIN, d)) {
-      $("#admin-role").innerHTML = `<p class="sync">You are signed in as a <b>delegated directory admin</b>. You can add, edit, and remove sites directly on <a href="#/apps">#/apps</a>. Only the root admin can manage the admin list and blocklist.</p>`;
-    }
-    if (me && isDirAdmin(me.persona, DIRECTORY_ADMIN, d)) {
-      loadLegacyDirectory().then((legacy) => {
-        if (location.hash !== "#/admin") return;
-        const plan = legacyMigrationPlan(d, legacy, isAdmin, DIRECTORY_ADMIN);
-        const mbox = app.querySelector<HTMLElement>("#migrate-box");
-        if (!mbox || (!plan.entries.length && !plan.blocked.length)) return;
-        const previewEntries = plan.entries.length
-          ? `<ul class="apps" style="max-height:240px; overflow:auto; margin:8px 0;">${plan.entries.map((r) => `
-              <li style="--h:${hue(r.site)}">
-                <b>${esc(r.name)}</b>
-                ${r.desc ? `<span class="muted">${esc(r.desc)}</span>` : ""}
-                <small class="muted"><code>${esc(r.site)}</code> · by ${esc(personaName(r.by))}</small>
-              </li>`).join("")}</ul>`
-          : "";
-        const previewBlocked = plan.blocked.length
-          ? `<details style="margin:8px 0;"><summary class="muted" style="cursor:pointer;">${plan.blocked.length} blocklist key(s)</summary><ul style="margin:6px 0 0; padding-left:18px; max-height:160px; overflow:auto;">${plan.blocked.map((k) => `<li><code>${esc(k)}</code></li>`).join("")}</ul></details>`
-          : "";
-        mbox.innerHTML = `
-          <h2>Legacy migration</h2>
-          <div class="sync">
-            <p class="muted">Found ${plan.entries.length} site(s)${plan.blocked.length ? ` and ${plan.blocked.length} blocklist key(s)` : ""} in the previous directory that are not in the new directory yet.</p>
-            ${previewEntries}
-            ${previewBlocked}
-            <p class="muted"><small>Clicking <b>Migrate now</b> will sign and publish these entries with your active admin persona.</small></p>
-            <div class="row"><button id="run-migrate" type="button">Migrate now</button> <span id="mig-msg"></span></div>
-          </div>`;
-        const runBtn = app.querySelector<HTMLButtonElement>("#run-migrate")!;
-        runBtn.onclick = async () => {
-          const mmsg = app.querySelector<HTMLElement>("#mig-msg")!;
-          runBtn.disabled = true;
-          mmsg.textContent = "Migrating…";
-          try {
-            const count = await migrateLegacyDirectory(me, d, legacy);
-            mmsg.textContent = `Migrated ${count} site(s).`;
-            await drawAdmin();
-          } catch (err) {
-            mmsg.textContent = `Error: ${errText(err)}`;
-            runBtn.disabled = false;
-          }
-        };
-      }).catch(() => {});
-    }
-    if (adminsEl) adminsEl.value = (d.admins?.list ?? []).map(personaName).join("\n");
-    if (bl) bl.value = d.blocked.list.join("\n");
-    const list = rows(d);
-    $("#listed").className = "";
-    $("#listed").innerHTML = list.length ? `<ul class="apps">${list.map((r) => {
-      const isHidden = d.blocked.list.includes(r.site);
-      return `
-        <li style="--h:${hue(r.site)}">
-          <a href="${esc(urlOf({ key: r.site, hash: "" }))}" target="_blank" rel="noopener noreferrer"><b>${esc(r.name)}</b></a>
-          ${r.desc ? `<span class="muted">${esc(r.desc)}</span>` : ""}
-          <small class="muted"><code>${esc(r.site)}</code></small>
-          <div class="app-acts">
-            <button class="ghost danger" type="button" data-hide="${esc(r.site)}" ${isHidden ? "disabled" : ""}>${isHidden ? "Hidden" : "Hide"}</button>
-          </div>
-        </li>`;
-    }).join("")}</ul>` : `<p class="muted">Nothing listed.</p>`;
-    // adds the key to the blocklist above; nothing is sent until "Publish blocklist"
-    app.querySelectorAll<HTMLButtonElement>("[data-hide]").forEach((b) => (b.onclick = () => {
-      const targetBl = $<HTMLTextAreaElement>("#bl");
-      if (targetBl && !targetBl.value.split("\n").includes(b.dataset.hide!)) {
-        targetBl.value = [targetBl.value.trim(), b.dataset.hide].filter(Boolean).join("\n");
-      }
-      b.disabled = true;
-      b.textContent = "Hidden";
-    }));
-  } catch (e) { $("#msg").textContent = `Could not load the directory: ${errText(e)}`; }
-}
-
 // ---------------- routing ----------------
 function route() {
+  // old links to the removed directory pages land on the home page
+  if (location.hash === "#/apps" || location.hash === "#/admin") history.replaceState(null, "", "#/");
   // inside the Freenet container, keep the address bar in sync so the URL is shareable
   if (window.parent !== window) parent.postMessage({ __freenet_shell__: true, type: "hash", hash: location.hash || "#/" }, "*");
   const h = location.hash, u = h.match(/^#\/u\/([1-9A-HJ-NP-Za-km-z]{32,50})$/);
-  if (h !== "#/apps") editingApp = null;
   if (u) return void drawShared(u[1]);
-  if (h === "#/apps") return void drawApps();
-  if (h === "#/admin") return void drawAdmin();
   drawHome();
 }
 
@@ -977,7 +634,7 @@ if (cachedDir) {
   try { dirDescs = JSON.parse(cachedDir); } catch { /* ignore */ }
 }
 where = { node: "Saved on your Freenet node", browser: "Saved in this browser", session: "Not saved: lost on reload" }[await persistence()];
-me = await currentSession().catch(() => null); // before the first draw: the directory's form depends on it
+me = await currentSession().catch(() => null);
 key = me ? await localIdentityKey() : null;
 addEventListener("hashchange", route);
 route();
@@ -991,13 +648,3 @@ document.addEventListener("click", (ev) => {
   w.h = w.new; delete w.new; void saveWatch();
   box!.querySelector(".badge")?.remove();
 });
-
-// Load the app directory in background to inherit descriptions and keep cache fresh
-loadDirectory().then(async (dirState) => {
-  dirDescs = dirDescriptions(dirState);
-  try { localStorage.setItem("fh-dir-cache", JSON.stringify(dirDescs)); } catch { /* sandbox */ }
-  await storePut("dir-cache", JSON.stringify(dirDescs));
-  if ((!location.hash || location.hash === "#/") && !editing && !document.activeElement?.closest("input, textarea")) {
-    drawHome();
-  }
-}).catch((e) => console.warn("Background directory sync failed:", e));

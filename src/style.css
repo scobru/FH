@@ -23,7 +23,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 /* home */
 #home { position: relative; min-height: 100vh; padding: 0 16px 88px; }
 /* loose text over the scene gets a frosted backing so it stays readable */
-#home > footer, #home > details, #home > h2, #home > p, .group > h2, #list > p {
+#home > footer, #home > details, #home > h2, #home > p, .group > h2 {
   width: fit-content; margin-left: max(0px, calc((100% - 1040px) / 2)); padding: 4px 10px; border-radius: 8px; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(6px);
 }
 #home > details[open] { width: auto; }
@@ -102,22 +102,6 @@ button.link { color: var(--accent); text-decoration: underline; text-underline-o
 h2 { margin: 0 0 10px; font: 600 .78rem var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 #home > h2 { margin-top: 36px; }
 .cta { padding: 7px 14px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
-
-.apps { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
-.apps li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid hsl(var(--h) 65% 55%); border-radius: 12px; }
-.apps li > a { color: var(--fg); text-decoration: none; }
-.apps li > a:hover { text-decoration: underline; }
-.apps li > span, .apps li > small { grid-column: 1; }
-.apps li > button, .apps li .app-acts { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
-.apps li .app-acts { display: flex; gap: 6px; align-items: center; }
-.apps li button { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); font-size: .85rem; }
-.apps li button.cta { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
-.apps li button:not(.ghost):not(.danger):not(:disabled) { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
-.apps li button:disabled { color: var(--muted); cursor: default; }
-.apps li button.ghost { background: none; color: var(--fg); }
-.apps li button.ghost:hover { border-color: var(--accent); }
-.apps li button.danger { color: #d9534f; border-color: color-mix(in srgb, #d9534f 40%, transparent); }
-.apps li button.danger:hover { background: color-mix(in srgb, #d9534f 15%, transparent); }
 
 details { margin-top: 40px; }
 summary { cursor: pointer; color: var(--muted); }
